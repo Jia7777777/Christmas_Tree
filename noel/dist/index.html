@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080c18">
+  <meta name="description" content="一棵可以用手势变成星球的冰蓝色粒子圣诞树。">
+  <title>Noël · 星光圣诞</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230a1021'/%3E%3Cpath d='M32 6 Q35 28 55 32 Q35 36 32 58 Q28 36 9 32 Q28 28 32 6' fill='%23d9d9ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./scene.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <svg class="icon-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 1.5c.9 6.8 3.7 9.6 10.5 10.5-6.8.9-9.6 3.7-10.5 10.5C11.1 15.7 8.3 12.9 1.5 12 8.3 11.1 11.1 8.3 12 1.5Z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V6.8a1.5 1.5 0 0 1 3 0v5.1-7.7a1.5 1.5 0 0 1 3 0v7.7-6.2a1.5 1.5 0 0 1 3 0v6.5-3.7a1.5 1.5 0 0 1 3 0v6.3c0 4.3-2.6 7-6.7 7-2.9 0-4.4-1.3-6.2-3.6l-3.7-4.9c-1.2-1.6.9-3.4 2.3-2.1L8 13Z"/></symbol>
+      <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+      <symbol id="i-exit" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+      <symbol id="i-tree" viewBox="0 0 24 24"><path d="m12 2 5.3 7h-2.5l4.5 6H16l4 4H4l4-4H4.7l4.5-6H6.7L12 2Zm0 17v3"/></symbol>
+      <symbol id="i-planet" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.2"/><path d="M6.7 10.8C3.3 13 1.2 15.2 1.9 16.5c.9 1.7 6.2.9 11.6-1.9s9.3-6.4 8.4-8.1c-.6-1.1-3-.9-5.4-.2"/></symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M5 8C2 9.1 1.7 11.5 4.9 13c3.7 1.8 10 1.8 13.9.1 3.2-1.4 3.3-3.5.4-5M6.4 11.4l-2 1.8 2.7 1.5M12 4v3m0 10v3"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7.5 4.7c0-.9.9-1.3 1.6-.9l11.4 7.3c.7.4.7 1.4 0 1.8L9.1 20.2c-.7.5-1.6 0-1.6-.9Z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5h4v14H6zm8 0h4v14h-4z"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-4.5 4.5L12 3l4.5 4.5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+      <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 17V6l10-2v11M9 9l10-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.3"/><ellipse cx="16" cy="15.5" rx="3" ry="2.3"/></symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h7m5 0h4M4 17h3m5 0h8"/><circle cx="13.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    </defs>
+  </svg>
+  <div class="sky" aria-hidden="true"></div>
+  <canvas id="sky-dust" aria-hidden="true"></canvas>
+  <header class="topbar">
+    <div class="brand" aria-label="Noël 星光圣诞">
+      <span class="brand-mark" aria-hidden="true"><svg><use href="#i-star"/></svg><svg><use href="#i-star"/></svg></span>
+      <span class="brand-name" lang="fr">Noël</span><span class="brand-divider"></span><span class="brand-cn">星光圣诞</span>
+    </div>
+    <div class="header-tools">
+      <span class="camera-status" id="camera-status" role="status"><i></i><span>手势未开启</span></span>
+      <button class="icon-button" id="fullscreen" aria-label="进入全屏" title="进入全屏"><svg><use href="#i-full"/></svg></button>
+    </div>
+  </header>
+  <main class="stage">
+    <div class="visual" id="visual">
+      <canvas id="particles" role="img" aria-label="淡紫色心形树顶与冰蓝色螺旋粒子圣诞树"></canvas>
+      <div class="rotate-hint"><span></span><svg><use href="#i-rotate"/></svg>拖动旋转<span></span></div>
+    </div>
+    <section class="intro" aria-labelledby="greeting">
+      <div class="flourish" aria-hidden="true"><b></b><svg><use href="#i-star"/></svg></div>
+      <h1 id="greeting" lang="en">Merry<em>Christmas</em></h1>
+      <p class="guide">握拳，让星光凝成圣诞树。<br>张开手掌，让它化作一颗星球。</p>
+    </section>
+  </main>
+  <footer class="controls">
+    <button id="open-settings" class="settings-button" aria-haspopup="dialog" aria-controls="settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>设置</button>
+  </footer>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <header class="dialog-heading">
+      <h2 id="settings-title">设置</h2>
+      <button id="close-settings" class="icon-button" aria-label="关闭设置" autofocus><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </header>
+    <section class="setting-section" aria-labelledby="scene-title">
+      <h3 id="scene-title">场景切换</h3>
+      <div class="mode-switch" role="group" aria-labelledby="scene-title">
+        <button data-mode="tree" aria-pressed="true"><svg aria-hidden="true"><use href="#i-tree"/></svg>圣诞树</button>
+        <button data-mode="planet" aria-pressed="false"><svg aria-hidden="true"><use href="#i-planet"/></svg>星球</button>
+      </div>
+    </section>
+    <section class="setting-section" aria-labelledby="gesture-title">
+      <div class="setting-row">
+        <h3 id="gesture-title">手势控制</h3>
+        <button id="gesture-toggle" role="switch" aria-checked="false" aria-labelledby="gesture-title" aria-describedby="gesture-hint"><span class="switch-track" aria-hidden="true"></span></button>
+      </div>
+      <p class="setting-hint" id="gesture-hint">握拳切换为圣诞树，张开手掌切换为星球。</p>
+      <p class="feedback" id="camera-message" role="status"></p>
+    </section>
+    <section class="setting-section" aria-labelledby="music-title">
+      <h3 id="music-title">背景音乐</h3>
+      <div class="music">
+        <div class="record-cover" aria-hidden="true"><div class="record"></div><span>♫</span></div>
+        <div id="track-name" title="冬夜八音盒">冬夜八音盒</div>
+        <button id="play" class="play-button" aria-label="播放背景音乐" title="播放背景音乐"><svg aria-hidden="true"><use href="#i-play"/></svg></button>
+      </div>
+      <div class="music-actions">
+        <button id="choose-music" class="upload-button"><svg aria-hidden="true"><use href="#i-upload"/></svg>选择本地音乐</button>
+        <button id="restore-music" hidden>恢复内置音乐</button>
+      </div>
+      <input hidden id="audio-file" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac">
+      <audio id="audio" loop preload="none" src="./music-box.wav"></audio>
+      <p class="feedback" id="music-message" role="status"></p>
+    </section>
+  </dialog>
+  <video id="webcam" autoplay playsinline muted aria-hidden="true"></video>
+</body>
+</html>
