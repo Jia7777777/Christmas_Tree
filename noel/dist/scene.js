@@ -84,6 +84,8 @@
   const count = particles.length/stride;
   let width=1,height=1,scale=1,cx=0,cy=0,pixelRatio=1;
   let target=0,morph=0,rotation=.12,manualAngle=0,displayAngle=0;
+  let morphFrom=0,morphStarted=0;
+  const morphDurationMs=220;
   let clock=0,lastFrame=0,frame=0;
   let gl=canvas.getContext('webgl',{alpha:true,antialias:false,depth:false,premultipliedAlpha:true,powerPreference:'low-power'});
   let fallback = null;
@@ -253,13 +255,21 @@
     const dt=Math.min((now-lastFrame)/1000||0,.06);lastFrame=now;
     if(!motion.matches){clock+=dt;rotation+=dt*.115}
     displayAngle+=(manualAngle-displayAngle)*(1-Math.exp(-dt*14));
-    morph+=(target-morph)*(1-Math.exp(-dt*3.45));
-    if(Math.abs(target-morph)<.001)morph=target;
+    if(morph!==target){
+      const progress=motion.matches?1:Math.max(0,Math.min(1,(now-morphStarted)/morphDurationMs));
+      morph=progress===1?target:target+(morphFrom-target)*(1-progress)**3;
+    }
     render();
     if(!motion.matches||morph!==target||Math.abs(displayAngle-manualAngle)>.001)queue();
   }
   function queue(){if(!frame&&!document.hidden)frame=requestAnimationFrame(animate)}
-  function setMode(mode){target=mode==='planet'?1:0;if(motion.matches)morph=target;queue()}
+  function setMode(mode){
+    morphFrom=morph;
+    morphStarted=performance.now();
+    target=mode==='planet'?1:0;
+    if(motion.matches)morph=target;
+    queue();
+  }
   window.noelScene={setMode};
   let drag=null;
   visual.addEventListener('pointerdown',e=>{if(!e.isPrimary||e.button!==0)return;drag={id:e.pointerId,x:e.clientX};visual.setPointerCapture(e.pointerId)});

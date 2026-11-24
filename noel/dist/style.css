@@ -26,7 +26,8 @@ button svg,.rotate-hint svg{width:18px;height:18px;fill:none;stroke:currentColor
 .header-tools{gap:19px}
 .camera-status{gap:9px;letter-spacing:.06em}
 .camera-status i{width:6px;height:6px;border-radius:50%;background:#8b91a3}
-.camera-status[data-state="on"] i{background:#9becd7;box-shadow:0 0 9px #9becd787}
+.camera-status[data-hand="present"] i{background:#9becd7;box-shadow:0 0 9px #9becd787}
+.camera-status[data-hand="absent"] i{background:#e6bd83}
 .camera-status[data-state="loading"] i{background:#d9c8fe;animation:pulse 1s infinite alternate}
 .icon-button,.play-button{display:grid;place-items:center;padding:0;border:1px solid var(--line);background:#ffffff04;border-radius:50%;width:39px;height:39px}
 .icon-button:hover,.play-button:hover,.upload-button:hover,.mode-switch button:hover{background:#ffffff12;color:white}

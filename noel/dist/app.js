@@ -117,37 +117,54 @@
   });
 
   const video = $('#webcam'), toggle = $('#gesture-toggle'), status = $('#camera-status');
-  const message = $('#camera-message');
+  const message = $('#camera-message'), statusText = status.querySelector('span');
   let cameraState = 'off', session = 0, stream = null, worker = null;
+  let cameraTrack = null, frameReader = null, validAfter = 0;
   let sampleTimer, framePending = false, useVideoFrames, sentAt = 0, lastVideoTime = -1;
-  let recentModes = [];
+  let previousCandidate = '', lastFrameTimestamp = null;
+  function resetTracking() {
+    previousCandidate = '';
+    validAfter = performance.now();
+    delete status.dataset.hand;
+    if (cameraState === 'on') statusText.textContent = '等待画面';
+  }
   function showCamera(state, text = '') {
     cameraState = state;
     status.dataset.state = state;
-    status.querySelector('span').textContent = {off:'手势未开启',loading:'正在开启手势',on:'手势识别中'}[state];
+    resetTracking();
+    if (state === 'off') statusText.textContent = '手势未开启';
+    if (state === 'loading') statusText.textContent = '正在开启手势';
     toggle.setAttribute('aria-checked', String(state !== 'off'));
     message.textContent = text;
+  }
+  function releaseReader() {
+    if (!frameReader) return;
+    frameReader.cancel().catch(() => {});
+    frameReader.releaseLock();
+    frameReader = null;
   }
   function stopCamera(text = '') {
     session++;
     clearTimeout(sampleTimer);
     worker?.terminate();
     worker = null;
+    releaseReader();
+    cameraTrack = null;
     if (stream) stream.getTracks().forEach(track => track.stop());
     stream = null;video.srcObject = null;
-    framePending = false; recentModes = []; lastVideoTime = -1;
+    framePending = false; lastVideoTime = -1; lastFrameTimestamp = null;
     showCamera('off', text);
   }
   function scheduleSample(delay = 0) {
     clearTimeout(sampleTimer);
-    if (cameraState === 'on' && !document.hidden && !framePending) {
+    if (cameraState === 'on' && !document.hidden && !cameraTrack?.muted && !framePending) {
       sampleTimer = setTimeout(captureFrame, delay);
     }
   }
   async function captureFrame() {
     if (document.hidden || cameraState !== 'on' || framePending) return;
-    if (video.readyState < 2 || video.currentTime === lastVideoTime) {
-      scheduleSample(70);
+    if (!frameReader && (video.readyState < 2 || video.currentTime === lastVideoTime)) {
+      scheduleSample(12);
       return;
     }
     lastVideoTime = video.currentTime;
@@ -156,60 +173,96 @@
     let frame;
     try {
       sentAt = performance.now();
-      frame = useVideoFrames ? new VideoFrame(video) : await createImageBitmap(video);
+      if (frameReader) {
+        const result = await frameReader.read();
+        frame = result.value;
+        if (worker === sender && result.done) throw new Error('Camera frame stream ended');
+      } else {
+        frame = useVideoFrames ? new VideoFrame(video) : await createImageBitmap(video);
+      }
       if (worker !== sender) return;
-      if (document.hidden) {framePending = false;return}
+      if (document.hidden || cameraTrack?.muted || sentAt < validAfter) {
+        framePending = false;
+        scheduleSample();
+        return;
+      }
+      // A slow camera can present the same source frame on two sampling ticks.
+      if (!frameReader && useVideoFrames && frame.timestamp > 0 && frame.timestamp === lastFrameTimestamp) {
+        framePending = false;
+        scheduleSample(12);
+        return;
+      }
+      if (useVideoFrames) lastFrameTimestamp = frame.timestamp;
       sender.postMessage({frame, timestamp:sentAt}, [frame]);
       frame = null; // Ownership has moved to the worker.
     } catch {
       if (worker !== sender) return;
-      if (useVideoFrames && typeof createImageBitmap === 'function') {
+      if (frameReader) {
+        releaseReader();
+        framePending = false;
+        scheduleSample();
+      } else if (useVideoFrames && typeof createImageBitmap === 'function') {
         useVideoFrames = false;
         framePending = false;
-        scheduleSample(70);
+        scheduleSample(12);
       } else stopCamera('无法读取摄像头画面，请重试或手动切换场景。');
     } finally {
       frame?.close();
     }
   }
-  function acceptResult({mode: detected, hasHand}) {
-    // Two matching samples out of three tolerate one uncertain classification.
-    if (!hasHand) recentModes = [];
-    else {
-      recentModes.push(detected);
-      if (recentModes.length > 3) recentModes.shift();
-      if (detected && recentModes.filter(value => value === detected).length >= 2) changeScene(detected);
+  function acceptResult({mode: detected, decisive, hasHand}) {
+    const presence = hasHand ? 'present' : 'absent';
+    if (status.dataset.hand !== presence) {
+      status.dataset.hand = presence;
+      statusText.textContent = hasHand ? '手已入镜' : '未检测到手';
+      message.textContent = hasHand ? '已检测到手，可握拳或张开手掌。' : '请将整只手放入摄像头画面。';
     }
-    const hint = hasHand ? '已检测到手，可握拳或张开手掌。' : '请将整只手放入摄像头画面。';
-    if (message.textContent !== hint) message.textContent = hint;
+    if (hasHand && detected && (decisive || detected === previousCandidate)) changeScene(detected);
+    previousCandidate = hasHand ? detected : '';
   }
-  function startWorker(version) {
+  function startWorker(version, cpuOnly = false) {
     useVideoFrames = typeof VideoFrame === 'function';
-    worker = new Worker('./gesture-worker.js', {name:'noel-gestures'});
+    const activeWorker = new Worker(cpuOnly ? './gesture-worker.js?cpu' : './gesture-worker.js', {name:'noel-gestures'});
+    worker = activeWorker;
     function failed() {
-      if (version === session) stopCamera('后台手势识别无法运行，可重新开启或在「场景切换」中手动选择。');
+      if (version === session && worker === activeWorker) stopCamera('后台手势识别无法运行，可重新开启或在「场景切换」中手动选择。');
     }
     worker.onerror = failed;
     worker.onmessageerror = failed;
     worker.onmessage = ({data}) => {
-      if (version !== session) return;
-      if (data.type === 'ready') {
+      if (version !== session || worker !== activeWorker) return;
+      if (data.type === 'retry-cpu' && !cpuOnly) {
+        // Start a fresh WASM runtime after a failed GPU graph.
+        activeWorker.terminate();
+        clearTimeout(sampleTimer);
+        framePending = false;
+        showCamera('loading','正在切换到兼容识别模式…');
+        try {startWorker(version, true)} catch {failed()}
+      } else if (data.type === 'ready') {
+        // Read the camera's newest frame directly when the browser exposes the track processor.
+        if (!frameReader && typeof MediaStreamTrackProcessor === 'function' && useVideoFrames) {
+          try {
+            frameReader = new MediaStreamTrackProcessor({track:cameraTrack, maxBufferSize:1}).readable.getReader();
+          } catch {frameReader = null}
+        }
         showCamera('on','面向摄像头，保持手势片刻。');
         scheduleSample();
       } else if (data.type === 'result') {
         framePending = false;
-        if (document.hidden) return;
-        acceptResult(data);
-        // At most ten samples per second. Leave breathing room after slow inference.
+        if (document.hidden || cameraTrack?.muted) return;
+        if (sentAt >= validAfter) acceptResult(data);
+        // Take the newest frame as soon as the worker has capacity.
         const elapsed = performance.now() - sentAt;
-        scheduleSample(Math.max(100 - elapsed, Math.min(elapsed, 250)));
+        const interval = data.hasHand ? 1000 / 30 : 50;
+        scheduleSample(Math.max(3, interval - elapsed));
       } else failed();
     };
   }
-  document.addEventListener('visibilitychange', () => {
-    recentModes = [];
+  function refreshTracking() {
+    resetTracking();
     scheduleSample();
-  });
+  }
+  document.addEventListener('visibilitychange', refreshTracking);
   async function startCamera() {
     if (location.protocol === 'file:' || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       showCamera('off','请通过本地启动脚本或 HTTPS 页面开启摄像头。');return;
@@ -223,11 +276,13 @@
         return;
       }
       const incoming = await navigator.mediaDevices.getUserMedia({audio:false,video:{
-        facingMode:'user', width:{ideal:480}, height:{ideal:360}, frameRate:{ideal:15}
+        facingMode:'user', width:{ideal:480}, height:{ideal:360}, frameRate:{ideal:30}
       }});
       if (version !== session) {incoming.getTracks().forEach(track=>track.stop());return}
       stream = incoming;
-      stream.getVideoTracks()[0].addEventListener('ended',()=>{if(version===session)stopCamera('摄像头已断开，可以重新开启。')},{once:true});
+      cameraTrack = stream.getVideoTracks()[0];
+      cameraTrack.onmute = cameraTrack.onunmute = () => {if (version === session) refreshTracking()};
+      cameraTrack.addEventListener('ended',()=>{if(version===session)stopCamera('摄像头已断开，可以重新开启。')},{once:true});
       video.srcObject = stream;
       await video.play();
       if (version !== session) return;
