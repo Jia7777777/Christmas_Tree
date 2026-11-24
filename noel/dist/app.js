@@ -118,9 +118,9 @@
 
   const video = $('#webcam'), toggle = $('#gesture-toggle'), status = $('#camera-status');
   const message = $('#camera-message');
-  let cameraState = 'off', session = 0, stream = null, recognizer = null;
-  let detectorFrame = 0, lastVideoTime = -1, lastSample = 0;
-  let candidate = '', candidateSince = 0;
+  let cameraState = 'off', session = 0, stream = null, worker = null;
+  let sampleTimer, framePending = false, useVideoFrames, sentAt = 0, lastVideoTime = -1;
+  let recentModes = [];
   function showCamera(state, text = '') {
     cameraState = state;
     status.dataset.state = state;
@@ -130,27 +130,86 @@
   }
   function stopCamera(text = '') {
     session++;
-    cancelAnimationFrame(detectorFrame);
+    clearTimeout(sampleTimer);
+    worker?.terminate();
+    worker = null;
     if (stream) stream.getTracks().forEach(track => track.stop());
     stream = null;video.srcObject = null;
-    recognizer?.close();recognizer = null;
-    candidate = '';candidateSince = 0;lastVideoTime = -1;lastSample = 0;
+    framePending = false; recentModes = []; lastVideoTime = -1;
     showCamera('off', text);
   }
-  function detect(now) {
-    if (cameraState !== 'on') return;
-    if (video.readyState >= 2 && video.currentTime !== lastVideoTime && now-lastSample>=80) {
-      lastVideoTime = video.currentTime;lastSample = now;
-      let recognition;
-      try {recognition = recognizer.recognizeForVideo(video,now)}
-      catch {stopCamera('识别已中断，可以重新开启。');return}
-      const gesture = recognition.gestures[0]?.[0];
-      const next = gesture?.score >= .55 ? ({Closed_Fist:'tree',Open_Palm:'planet'}[gesture.categoryName] || '') : '';
-      if (next !== candidate) {candidate = next;candidateSince = now}
-      if (candidate && now-candidateSince >= 240) changeScene(candidate);
+  function scheduleSample(delay = 0) {
+    clearTimeout(sampleTimer);
+    if (cameraState === 'on' && !document.hidden && !framePending) {
+      sampleTimer = setTimeout(captureFrame, delay);
     }
-    detectorFrame = requestAnimationFrame(detect);
   }
+  async function captureFrame() {
+    if (document.hidden || cameraState !== 'on' || framePending) return;
+    if (video.readyState < 2 || video.currentTime === lastVideoTime) {
+      scheduleSample(70);
+      return;
+    }
+    lastVideoTime = video.currentTime;
+    framePending = true;
+    const sender = worker;
+    let frame;
+    try {
+      sentAt = performance.now();
+      frame = useVideoFrames ? new VideoFrame(video) : await createImageBitmap(video);
+      if (worker !== sender) return;
+      if (document.hidden) {framePending = false;return}
+      sender.postMessage({frame, timestamp:sentAt}, [frame]);
+      frame = null; // Ownership has moved to the worker.
+    } catch {
+      if (worker !== sender) return;
+      if (useVideoFrames && typeof createImageBitmap === 'function') {
+        useVideoFrames = false;
+        framePending = false;
+        scheduleSample(70);
+      } else stopCamera('无法读取摄像头画面，请重试或手动切换场景。');
+    } finally {
+      frame?.close();
+    }
+  }
+  function acceptResult({mode: detected, hasHand}) {
+    // Two matching samples out of three tolerate one uncertain classification.
+    if (!hasHand) recentModes = [];
+    else {
+      recentModes.push(detected);
+      if (recentModes.length > 3) recentModes.shift();
+      if (detected && recentModes.filter(value => value === detected).length >= 2) changeScene(detected);
+    }
+    const hint = hasHand ? '已检测到手，可握拳或张开手掌。' : '请将整只手放入摄像头画面。';
+    if (message.textContent !== hint) message.textContent = hint;
+  }
+  function startWorker(version) {
+    useVideoFrames = typeof VideoFrame === 'function';
+    worker = new Worker('./gesture-worker.js', {name:'noel-gestures'});
+    function failed() {
+      if (version === session) stopCamera('后台手势识别无法运行，可重新开启或在「场景切换」中手动选择。');
+    }
+    worker.onerror = failed;
+    worker.onmessageerror = failed;
+    worker.onmessage = ({data}) => {
+      if (version !== session) return;
+      if (data.type === 'ready') {
+        showCamera('on','面向摄像头，保持手势片刻。');
+        scheduleSample();
+      } else if (data.type === 'result') {
+        framePending = false;
+        if (document.hidden) return;
+        acceptResult(data);
+        // At most ten samples per second. Leave breathing room after slow inference.
+        const elapsed = performance.now() - sentAt;
+        scheduleSample(Math.max(100 - elapsed, Math.min(elapsed, 250)));
+      } else failed();
+    };
+  }
+  document.addEventListener('visibilitychange', () => {
+    recentModes = [];
+    scheduleSample();
+  });
   async function startCamera() {
     if (location.protocol === 'file:' || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       showCamera('off','请通过本地启动脚本或 HTTPS 页面开启摄像头。');return;
@@ -158,7 +217,14 @@
     const version = ++session;
     showCamera('loading','请允许浏览器使用摄像头。');
     try {
-      const incoming = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}});
+      if (typeof Worker !== 'function' || typeof OffscreenCanvas !== 'function' ||
+          (typeof VideoFrame !== 'function' && typeof createImageBitmap !== 'function')) {
+        stopCamera('此浏览器不支持后台手势识别，可在「场景切换」中手动选择。');
+        return;
+      }
+      const incoming = await navigator.mediaDevices.getUserMedia({audio:false,video:{
+        facingMode:'user', width:{ideal:480}, height:{ideal:360}, frameRate:{ideal:15}
+      }});
       if (version !== session) {incoming.getTracks().forEach(track=>track.stop());return}
       stream = incoming;
       stream.getVideoTracks()[0].addEventListener('ended',()=>{if(version===session)stopCamera('摄像头已断开，可以重新开启。')},{once:true});
@@ -166,18 +232,7 @@
       await video.play();
       if (version !== session) return;
       showCamera('loading','正在加载本地手势模型…');
-      const {FilesetResolver,GestureRecognizer} = await import('./vendor/vision_bundle.mjs');
-      if (version !== session) return;
-      const files = await FilesetResolver.forVisionTasks(new URL('./vendor/wasm',document.baseURI).href);
-      if (version !== session) return;
-      const model = await GestureRecognizer.createFromOptions(files,{
-        baseOptions:{modelAssetPath:new URL('./vendor/gesture_recognizer.task',document.baseURI).href},
-        runningMode:'VIDEO',numHands:1
-      });
-      if (version !== session) {model.close();return}
-      recognizer = model;
-      showCamera('on','面向摄像头，保持手势片刻。');
-      detectorFrame = requestAnimationFrame(detect);
+      startWorker(version);
     } catch (error) {
       if (version !== session) return;
       const explanations = {

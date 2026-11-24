@@ -88,6 +88,7 @@
   let gl=canvas.getContext('webgl',{alpha:true,antialias:false,depth:false,premultipliedAlpha:true,powerPreference:'low-power'});
   let fallback = null;
   let uniforms = {};
+  let bloomCount = 0;
   const vertex = `
     attribute vec3 aTree, aPlanet;
     attribute vec4 aStyle;
@@ -123,7 +124,6 @@
       float size=aStyle.y*(.90+.28*depth)*clamp(uScale/245.,.70,1.85);
       gl_PointSize=clamp((size+flare*10.)*uDpr,1.,34.);
       if(uBloom>.5){
-        if(aStyle.w<5.52) gl_Position.xy=vec2(3.);
         gl_PointSize=clamp(size*5.8*uDpr,3.,50.);
       }
       vec3 cyan=mix(vec3(.25,.62,.78),vec3(.82,.98,1.),smoothstep(.02,.69,aStyle.x));
@@ -162,6 +162,14 @@
     gl.useProgram(program);
     const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
     gl.bufferData(gl.ARRAY_BUFFER,particles,gl.STATIC_DRAW);
+    // Only particles with a halo need a second draw during the bloom pass.
+    const bloomIndices = [];
+    for (let i = 0; i < count; i++) {
+      if (particles[i * stride + 9] >= 5.52) bloomIndices.push(i);
+    }
+    bloomCount = bloomIndices.length;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(bloomIndices), gl.STATIC_DRAW);
     for(const [name,size,offset] of [['aTree',3,0],['aPlanet',3,3],['aStyle',4,6],['aKind',1,10]]) {
       const loc=gl.getAttribLocation(program,name);
       gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,stride*4,offset*4);
@@ -225,7 +233,7 @@
       gl.uniform2f(uniforms.Center,cx,height-cy);gl.uniform1f(uniforms.Scale,scale);
       gl.uniform1f(uniforms.Dpr,pixelRatio);gl.uniform1f(uniforms.Angle,rotation+displayAngle);
       gl.uniform1f(uniforms.Morph,morph);gl.uniform1f(uniforms.Time,clock);
-      gl.uniform1f(uniforms.Bloom,1);gl.drawArrays(gl.POINTS,0,count);
+      gl.uniform1f(uniforms.Bloom,1);gl.drawElements(gl.POINTS,bloomCount,gl.UNSIGNED_SHORT,0);
       gl.uniform1f(uniforms.Bloom,0);gl.drawArrays(gl.POINTS,0,count);
     }else drawFallback();
   }
