@@ -16,6 +16,23 @@ node noel/serve.mjs
 
 打开终端显示的地址，默认为 <http://127.0.0.1:4173>。体验结束后，在终端按 `Ctrl+C` 停止服务。
 
+## 部署到 GitHub Pages
+
+GitHub Actions 会把 `noel/dist` 发布到 GitHub Pages。网站文件已齐备，部署无需安装依赖或运行构建。
+
+1. 在 GitHub 新建一个空仓库。GitHub Free 可用公开仓库部署。
+2. 在本项目根目录运行以下命令，将 `YOUR-USERNAME` 和 `YOUR-REPO` 换成你的 GitHub 用户名和仓库名。
+
+   ```sh
+   git remote add origin https://github.com/YOUR-USERNAME/YOUR-REPO.git
+   git push -u origin main
+   ```
+
+3. 在 GitHub 仓库打开 **Settings → Pages**，将 **Build and deployment → Source** 设为 **GitHub Actions**。
+4. 打开 **Actions → Deploy to GitHub Pages**。如果页面还没有成功的部署，点 **Run workflow**，选择 `main` 并运行。完成后可以在 **Settings → Pages** 打开站点，地址通常为 `https://YOUR-USERNAME.github.io/YOUR-REPO/`。
+
+以后推送到 `main` 会自动更新网站。体验手势时，请使用 HTTPS 地址并允许浏览器访问摄像头。
+
 ## 使用设置
 
 点击页面左下角的「设置」打开弹窗。场景、手势和音乐的更改会立即生效。点右上角的关闭按钮、点弹窗外的背景或按 `Esc` 都可以返回场景。
